@@ -39,9 +39,9 @@
   "iconPeak": 55,
   "slotWidth": 44,
   "dockHeight": 45,
-  "padding": 5,
-  "radius": 16,
-  "bottomGap": 3,
-  "topGap": 4,
+  "padding": 0,
+  "radius": 15,
+  "bottomGap": 6,
+  "topGap": 6,
   "showTooltips": true
 }
