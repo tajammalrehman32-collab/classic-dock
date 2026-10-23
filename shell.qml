@@ -254,7 +254,7 @@ ShellRoot {
                                 scale: slot.visualScale; source: root.icon(slot.modelData)
                                 fillMode: Image.PreserveAspectFit; smooth: true; mipmap: true; sourceSize: Qt.size(256,256)
                             }
-                            Rectangle { x:(slot.width-4)/2; y:root.iconBaseline+5; width:4; height:4; radius:2; color:"#a6a6a8"; visible:slot.appWindows.length > 0; antialiasing:true }
+                            Rectangle { x:(slot.width-4)/2; y:Math.min(root.iconBaseline+5, root.bodyHeight-6); width:4; height:4; radius:2; color:"#a6a6a8"; visible:slot.appWindows.length > 0; antialiasing:true }
                             Rectangle {
                                 visible: root.showTooltips && mouse.containsMouse && !mouse.pressed && !menu.visible && !picker.visible
                                 x: (slot.width - width) / 2; y: appImage.y - 36
