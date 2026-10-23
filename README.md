@@ -60,6 +60,10 @@ from **Hyprland Settings → Dock**:
 | `padding` | Space between outer icons and the glass edge (px) |
 | `radius` | Corner radius of the glass shelf (px) |
 | `showTooltips` | Show app names on hover |
+| `showIndicator` | Marker under icons whose app has open windows |
+| `indicatorStyle` | Indicator shape: `dot` or `bar` |
+| `indicatorSize` | Dot diameter in px (2–16); bars scale from it |
+| `indicatorColor` | Indicator colour, e.g. `#ffffff` |
 | `bottomGap` | Gap between the dock and the bottom screen edge (px) |
 | `topGap` | Headroom above the dock for magnification (px) |
 

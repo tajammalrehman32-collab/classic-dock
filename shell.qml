@@ -25,6 +25,12 @@ ShellRoot {
     property int bottomGap: 8
     property int topGap: 8
     property bool showTooltips: true
+    // Running-app indicator under the icons. Configurable from Hyprland
+    // Settings → Dock (persisted in settings.json).
+    property bool showIndicator: true
+    property string indicatorStyle: "dot"   // "dot" | "bar"
+    property int indicatorSize: 6
+    property string indicatorColor: "#ffffff"
     readonly property int iconBaseline: Math.round((bodyHeight + iconBase) / 2)
     // Room above the glass for magnified icons and their hover labels.
     readonly property int windowHeight: Math.round(bodyHeight + bottomGap + 6 + Math.max(0, iconPeak + 36 - iconBaseline))
@@ -101,7 +107,11 @@ ShellRoot {
             radius: radius,
             bottomGap: bottomGap,
             topGap: topGap,
-            showTooltips: showTooltips
+            showTooltips: showTooltips,
+            showIndicator: showIndicator,
+            indicatorStyle: indicatorStyle,
+            indicatorSize: indicatorSize,
+            indicatorColor: indicatorColor
         }, null, 2));
     }
     function applySettings(raw) {
@@ -117,12 +127,23 @@ ShellRoot {
             if (s.bottomGap !== undefined) bottomGap = Math.max(0, Math.min(80, Math.round(Number(s.bottomGap))));
             if (s.topGap !== undefined) topGap = Math.max(0, Math.min(80, Math.round(Number(s.topGap))));
             if (s.showTooltips !== undefined) showTooltips = !!s.showTooltips;
+            if (s.showIndicator !== undefined) showIndicator = !!s.showIndicator;
+            if (s.indicatorStyle === "dot" || s.indicatorStyle === "bar") indicatorStyle = s.indicatorStyle;
+            if (s.indicatorSize !== undefined) indicatorSize = Math.max(2, Math.min(16, Math.round(Number(s.indicatorSize))));
+            if (typeof s.indicatorColor === "string" && /^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$/.test(s.indicatorColor)) indicatorColor = s.indicatorColor;
         } catch (e) { console.warn("Dock settings:", e); }
     }
     function savePins(next) { pins = next; saveSettings(); }
     function movePin(id, delta) {
         const p = pins.slice(), i = p.indexOf(id), j = i + delta;
         if (i < 0 || j < 0 || j >= p.length) return;
+        p.splice(i, 1); p.splice(j, 0, id); savePins(p);
+    }
+    function movePinTo(id, index) {
+        const p = pins.slice(), i = p.indexOf(id);
+        if (i < 0) return;
+        const j = Math.max(0, Math.min(p.length - 1, Math.round(Number(index))));
+        if (i === j) return;
         p.splice(i, 1); p.splice(j, 0, id); savePins(p);
     }
     FileView {
@@ -173,25 +194,90 @@ ShellRoot {
             // Reserve only the resting dock strip (glass + margins), not
             // the headroom used by magnification and hover labels. A zero zone
             // releases the space while the dock is hidden.
-            exclusionMode: ExclusionMode.Normal
-            exclusiveZone: root.dockOpen ? root.bodyHeight + root.bottomGap + root.topGap : 0
+            readonly property bool fullscreenActive: ToplevelManager.toplevels.values.some(t => t.fullscreen && t.activated && Array.from(t.screens).some(s => s.name === screen.name))
+            exclusionMode: fullscreenActive ? ExclusionMode.Ignore : ExclusionMode.Normal
+            exclusiveZone: (root.dockOpen && !fullscreenActive) ? root.bodyHeight + root.bottomGap + root.topGap : 0
             WlrLayershell.namespace: "classic-dock"
             WlrLayershell.layer: WlrLayer.Top
-            visible: !ToplevelManager.toplevels.values.some(t => t.appId === "org.omarchy.screensaver")
+            visible: !ToplevelManager.toplevels.values.some(t => t.appId === "org.omarchy.screensaver") && (!fullscreenActive || root.dockOpen || dragging || menu.visible || picker.visible)
+            onFullscreenActiveChanged: {
+                if (fullscreenActive) {
+                    root.dockOpen = false;
+                    if (dragging) cancelDrag();
+                }
+            }
             property real pointerX: -1000
-            readonly property bool magnifying: (pointer.hovered || iconHovered) && shown && !menu.visible && !picker.visible
+            property bool dragging: false
+            property string dragId: ""
+            property int dragFrom: -1
+            property int dragTarget: -1
+            property int dragTargetPin: -1
+            property real dragPointerX: 0
+            property real dragOffset: 0
+            property real dragWidth: root.iconBase
+            property string dragIcon: ""
+            property real lastDragEnd: 0
+            readonly property bool magnifying: (pointer.hovered || iconHovered) && shown && !menu.visible && !picker.visible && !dragging
             property real zoom: magnifying ? 1 : 0
-            Behavior on zoom { NumberAnimation { duration: dock.magnifying ? 130 : 180; easing.type: Easing.OutCubic } }
+            Behavior on zoom { NumberAnimation { duration: dock.dragging ? 0 : (dock.magnifying ? 130 : 180); easing.type: Easing.OutCubic } }
             readonly property var lens: DockLayout.layout(root.apps.length, root.slotWidth, root.iconBase, root.iconPeak, pointerX, dock.width/2, zoom)
             readonly property bool iconHovered: Array.from({length:slots.count}, (_,i) => slots.itemAt(i)).some(s => s && s.hovered)
-            readonly property bool shown: root.dockOpen || menu.visible || picker.visible || root.review
+            readonly property bool shown: root.dockOpen || menu.visible || picker.visible || root.review || dragging
             property real slide: shown ? 0 : 100
             Behavior on slide { NumberAnimation { duration: dock.shown ? 200 : 180; easing.type: Easing.OutCubic } }
             Component.onCompleted: root.panels = root.panels.concat([dock])
             Component.onDestruction: root.panels = root.panels.filter(p => p !== dock)
             function animate(i) { const s = slots.itemAt(i); if (s) s.bounce(); }
             function showPicker() { menu.visible=false; picker.visible=true; }
-            function snapshot() { return {screen:screen.name,shown:shown,menu:menu.visible,picker:picker.visible,query:search.text,slide:slide,body:{x:glass.x,y:body.y,width:glass.width,height:glass.height,radius:glass.radius},hitHeight:hit.height,slots:Array.from({length:slots.count}, (_,i) => {const s=slots.itemAt(i);return {id:s.modelData.id,x:s.x,width:s.width,height:s.height,iconSize:s.iconSize,center:s.x+s.width/2,indicator:{size:4,gap:5},scale:s.visualScale,lift:s.lift};})}; }
+            function hidePicker() { picker.visible=false; }
+            function startDrag(index, px, width) {
+                const app = root.apps[index];
+                if (!app) return;
+                const item = lens.items[index];
+                dragOffset = item ? px - item.center : 0;
+                dragWidth = Math.max(16, Number(width) || root.iconBase);
+                dragPointerX = px;
+                dragId = app.id;
+                dragFrom = index;
+                dragTarget = index;
+                dragTargetPin = root.pins.indexOf(app.id);
+                dragIcon = root.icon(app);
+                dragging = true;
+            }
+            function updateDrag(px) {
+                dragPointerX = px;
+                const items = lens.items;
+                if (!items.length) return;
+                let best = 0, dist = Infinity;
+                for (let i = 0; i < items.length; i++) {
+                    const d = Math.abs(items[i].center - px);
+                    if (d < dist) { dist = d; best = i; }
+                }
+                dragTarget = Math.max(0, Math.min(root.apps.length - 1, best));
+                const targetApp = root.apps[dragTarget];
+                dragTargetPin = targetApp ? root.pins.indexOf(targetApp.id) : -1;
+            }
+            function finishDrag() {
+                if (!dragging) return;
+                const id = dragId, target = dragTargetPin;
+                lastDragEnd = Date.now();
+                if (id && target >= 0) root.movePinTo(id, target);
+                dragging = false;
+                dragId = "";
+                dragFrom = -1;
+                dragTarget = -1;
+                dragTargetPin = -1;
+            }
+            function cancelDrag() {
+                if (!dragging) return;
+                lastDragEnd = Date.now();
+                dragging = false;
+                dragId = "";
+                dragFrom = -1;
+                dragTarget = -1;
+                dragTargetPin = -1;
+            }
+            function snapshot() { return {screen:screen.name,shown:shown,menu:menu.visible,picker:picker.visible,query:search.text,slide:slide,body:{x:glass.x,y:body.y,width:glass.width,height:glass.height,radius:glass.radius},hitHeight:hit.height,slots:Array.from({length:slots.count}, (_,i) => {const s=slots.itemAt(i);return {id:s.modelData.id,x:s.x,width:s.width,height:s.height,iconSize:s.iconSize,center:s.x+s.width/2,indicator:{show:root.showIndicator,style:root.indicatorStyle,size:root.indicatorSize,color:root.indicatorColor},scale:s.visualScale,lift:s.lift};})}; }
             Item {
                 id: hit
                 x: glass.x; width: glass.width
@@ -208,6 +294,7 @@ ShellRoot {
                 id: body
                 x: 0; y: dock.height - root.bodyHeight - root.bottomGap + dock.slide
                 width: dock.width; height: root.bodyHeight
+                readonly property var dropItem: (dock.dragging && dock.dragTarget >= 0 && dock.dragTarget < dock.lens.items.length) ? dock.lens.items[dock.dragTarget] : null
                 Rectangle {
                     id: glass
                     x: (dock.width - width) / 2; y: 0
@@ -223,6 +310,17 @@ ShellRoot {
                 MouseArea {
                     anchors.fill: glass; acceptedButtons: Qt.RightButton
                     onClicked: { menu.app = null; menu.slotIndex = -1; menu.visible = true; }
+                }
+                Rectangle {
+                    visible: body.dropItem !== null
+                    x: body.dropItem ? body.dropItem.x + 2 : 0
+                    y: 4
+                    width: body.dropItem ? Math.max(0, body.dropItem.width - 4) : 0
+                    height: Math.max(0, root.bodyHeight - 8)
+                    radius: Math.min(root.radius, 10)
+                    color: "#333478f6"
+                    border.width: 1
+                    border.color: "#883478f6"
                 }
                 Item {
                     x: 0; y: 0; width: dock.width; height: root.bodyHeight
@@ -252,11 +350,25 @@ ShellRoot {
                                 id: appImage
                                 x: (slot.width-width)/2; y: root.iconBaseline-height+slot.lift; width: slot.iconSize; height: width
                                 scale: slot.visualScale; source: root.icon(slot.modelData)
+                                opacity: dock.dragging && (dock.dragId === slot.modelData.id || slot.index === dock.dragTarget) ? 0 : 1
+                                Behavior on opacity { NumberAnimation { duration: 90 } }
                                 fillMode: Image.PreserveAspectFit; smooth: true; mipmap: true; sourceSize: Qt.size(256,256)
                             }
-                            Rectangle { x:(slot.width-4)/2; y:Math.min(root.iconBaseline+5, root.bodyHeight-6); width:4; height:4; radius:2; color:"#a6a6a8"; visible:slot.appWindows.length > 0; antialiasing:true }
                             Rectangle {
-                                visible: root.showTooltips && mouse.containsMouse && !mouse.pressed && !menu.visible && !picker.visible
+                                readonly property int barHeight: Math.max(3, Math.round(root.indicatorSize * 0.5))
+                                readonly property int barWidth: Math.max(10, Math.round(slot.width * 0.42))
+                                readonly property bool dragging: dock.dragging && (dock.dragId === slot.modelData.id || slot.index === dock.dragTarget)
+                                visible: root.showIndicator && slot.appWindows.length > 0 && !dragging
+                                x: (slot.width - width) / 2
+                                width: root.indicatorStyle === "bar" ? barWidth : root.indicatorSize
+                                height: root.indicatorStyle === "bar" ? barHeight : root.indicatorSize
+                                y: Math.min(root.iconBaseline + 3, root.bodyHeight - height - 1)
+                                radius: height / 2
+                                color: root.indicatorColor
+                                antialiasing: true
+                            }
+                            Rectangle {
+                                visible: root.showTooltips && mouse.containsMouse && !mouse.pressed && !menu.visible && !picker.visible && !dock.dragging
                                 x: (slot.width - width) / 2; y: appImage.y - 36
                                 width: label.implicitWidth + 20; height: 28; radius:6
                                 color:"#ed29292b"; border.width:1; border.color:"#405f5f62"
@@ -266,15 +378,60 @@ ShellRoot {
                                 id: mouse
                                 x: 0; y: Math.min(0,appImage.y); width:slot.width; height:slot.height-y
                                 hoverEnabled:true
-                                onPositionChanged: event => { dock.pointerX = mapToItem(dock.contentItem,event.x,event.y).x; }
+                                property real pressX: 0
+                                property real pressY: 0
+                                property bool dragStarted: false
+                                cursorShape: dragStarted ? Qt.ClosedHandCursor : Qt.ArrowCursor
+                                onPressed: event => {
+                                    if (event.button === Qt.LeftButton) {
+                                        const p = mapToItem(dock.contentItem, event.x, event.y);
+                                        pressX = p.x; pressY = p.y; dragStarted = false;
+                                    }
+                                }
+                                onPositionChanged: event => {
+                                    const p = mapToItem(dock.contentItem, event.x, event.y);
+                                    dock.pointerX = p.x;
+                                    if (!mouse.pressed || !(mouse.pressedButtons & Qt.LeftButton)) return;
+                                    if (!dragStarted && Math.abs(p.x - pressX) > 6 && Math.abs(p.x - pressX) > Math.abs(p.y - pressY)) {
+                                        dragStarted = true;
+                                        dock.startDrag(slot.index, p.x, slot.iconSize);
+                                    }
+                                    if (dragStarted) dock.updateDrag(p.x);
+                                }
+                                onReleased: event => {
+                                    if (dragStarted) {
+                                        dragStarted = false;
+                                        dock.finishDrag();
+                                    }
+                                }
+                                onCanceled: {
+                                    if (dragStarted) {
+                                        dragStarted = false;
+                                        dock.cancelDrag();
+                                    }
+                                }
                                 acceptedButtons:Qt.LeftButton | Qt.MiddleButton | Qt.RightButton
                                 onClicked: event => {
+                                    if (dragStarted || Date.now() - dock.lastDragEnd < 250) return;
                                     if (event.button === Qt.RightButton) { menu.app = slot.modelData; menu.slotIndex = slot.index; menu.visible = !menu.visible; }
                                     else if (root.activate(slot.modelData, event.button === Qt.MiddleButton)) slot.bounce();
                                 }
                             }
                         }
                     }
+                }
+                Image {
+                    id: dragProxy
+                    visible: dock.dragging
+                    x: dock.dragPointerX - width/2 - dock.dragOffset
+                    y: root.iconBaseline - height
+                    width: dock.dragWidth; height: width
+                    source: dock.dragIcon
+                    fillMode: Image.PreserveAspectFit
+                    smooth: true; mipmap: true; sourceSize: Qt.size(256,256)
+                    scale: 1.06
+                    opacity: .96
+                    z: 50
                 }
             }
             PanelWindow {
@@ -311,7 +468,7 @@ ShellRoot {
                                     onClicked: {
                                         const a=menu.app, i=index;
                                         menu.visible=false;
-                                        if (!a || i===5) { picker.visible=true; return; }
+                                        if (!a || i===5) { dock.showPicker(); return; }
                                         if (i===0 || i===1) { if(root.activate(a,i===1)) dock.animate(root.apps.findIndex(e=>e.id===a.id)); }
                                         else if (i===2 || i===3) root.movePin(a.id,i===2 ? -1 : 1);
                                         else if (i===4) root.savePins(root.pins.filter(id=>id!==a.id));
@@ -333,17 +490,17 @@ ShellRoot {
                 WlrLayershell.layer:WlrLayer.Overlay
                 WlrLayershell.keyboardFocus:visible ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
                 onVisibleChanged: if(visible) { search.text=""; Qt.callLater(() => search.forceActiveFocus()); }
-                MouseArea { anchors.fill:parent; onClicked:picker.visible=false }
+                MouseArea { anchors.fill:parent; onClicked:dock.hidePicker() }
                 Rectangle {
                     x:(picker.width-width)/2; y:picker.height-root.bodyHeight-38-height; width:340; height:420
                     radius:12; color:"#f229292b"; border.width:1; border.color:"#775f5f62"
-                    Keys.onEscapePressed:picker.visible=false
+                    Keys.onEscapePressed:dock.hidePicker()
                     MouseArea { anchors.fill:parent }
                     Text { x:16; y:14; text:"Add Application to Dock"; color:"white"; font.family:"Inter"; font.pixelSize:14; font.weight:Font.DemiBold }
                     TextField {
                         id:search; x:12; y:43; width:316; height:34; placeholderText:"Search applications…"; color:"white"; font.family:"Inter"
                         background:Rectangle { radius:6; color:"#303034"; border.color:"#55555b" }
-                        Keys.onEscapePressed:picker.visible=false
+                        Keys.onEscapePressed:dock.hidePicker()
                     }
                     ListView {
                         x:8; y:85; width:324; height:327; clip:true
@@ -354,7 +511,7 @@ ShellRoot {
                             width:324; height:40; radius:6; color:addMouse.containsMouse ? "#3478f6" : "transparent"
                             Image { x:8; y:8; width:24; height:24; source:root.icon(modelData); fillMode:Image.PreserveAspectFit }
                             Text { x:42; anchors.verticalCenter:parent.verticalCenter; width:270; elide:Text.ElideRight; text:modelData.name; color:"white"; font.family:"Inter"; font.pixelSize:13 }
-                            MouseArea { id:addMouse; anchors.fill:parent; hoverEnabled:true; onClicked:{root.savePins(root.pins.concat([modelData.id]));picker.visible=false;} }
+                            MouseArea { id:addMouse; anchors.fill:parent; hoverEnabled:true; onClicked:{root.savePins(root.pins.concat([modelData.id]));dock.hidePicker();} }
                         }
                     }
                 }
