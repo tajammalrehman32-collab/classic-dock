@@ -35,13 +35,13 @@
     "firefox.webapp-3b556d63-bf8c-4d14-a67c-a25d1a377775",
     "localsend"
   ],
-  "iconBase": 35,
-  "iconPeak": 58,
-  "slotWidth": 45,
-  "dockHeight": 50,
-  "padding": 4,
-  "radius": 0,
-  "bottomGap": 8,
-  "topGap": 8,
+  "iconBase": 34,
+  "iconPeak": 55,
+  "slotWidth": 44,
+  "dockHeight": 45,
+  "padding": 5,
+  "radius": 16,
+  "bottomGap": 3,
+  "topGap": 4,
   "showTooltips": true
 }
