@@ -29,28 +29,17 @@ where the file was saved. On a new machine, adjust them from
 
 ## Wire it into Hyprland
 
-These snippets are Omarchy's Lua config style; merge them into the matching
-file under `~/.config/hypr/`.
+Ready-to-paste snippets for Omarchy's Lua config live in `hypr/`. Append each
+one to the matching file under `~/.config/hypr/`:
 
-Autostart (`autostart.lua`):
+| Snippet | Paste into | Adds |
+| --- | --- | --- |
+| `hypr/autostart.lua` | `~/.config/hypr/autostart.lua` | Starts the dock at login |
+| `hypr/bindings.lua` | `~/.config/hypr/bindings.lua` | `ALT + Z` dock toggle, `ALT + A` bar toggle |
+| `hypr/looknfeel.lua` | `~/.config/hypr/looknfeel.lua` | Blur layer rules for the dock, top bar and OmarchyLight menu |
 
-```lua
-o.launch_on_start("quickshell -n -p " .. os.getenv("HOME") .. "/.config/quickshell/classic-dock")
-```
-
-Toggle keybind (`bindings.lua`):
-
-```lua
-o.bind("ALT + Z", "Toggle dock", "quickshell ipc -p " .. os.getenv("HOME") .. "/.config/quickshell/classic-dock call dock toggle")
-```
-
-Frosted blur behind the dock and its popups (`looknfeel.lua`):
-
-```lua
-hl.layer_rule({ match = { namespace = "^classic-dock(-popup)?$" }, blur = true, blur_popups = true, ignore_alpha = 0.2, no_anim = true })
-```
-
-Then log out and back in, or start it once by hand:
+Hyprland reloads bindings and look-and-feel when the files are saved. The
+autostart line only runs on the next login; to start the dock immediately:
 
 ```bash
 quickshell -n -p ~/.config/quickshell/classic-dock &
@@ -83,6 +72,8 @@ from **Hyprland Settings → Dock**:
 | `icon-index.py` | Runtime: resolve installed app artwork |
 | `prepare-icons.py` | Runtime: prepare/scaled icon files on demand |
 | `settings.json` | Live user configuration |
+| `hypr/` | Hyprland wiring snippets (autostart, binds, blur rules) |
+| `bar/` | macOS-style top bar plugin + its custom widgets |
 
 The dock's main layer surface sits on the Wayland **Top** layer so fullscreen
 windows cover it; its menus/popups use **Overlay** so they float above
