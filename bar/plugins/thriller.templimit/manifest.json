@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "id": "thriller.templimit",
+  "name": "CPU temperature limit",
+  "version": "1.0.0",
+  "author": "thriller",
+  "description": "Toggle a hardware CPU throttling temperature cap (PROCHOT offset)",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "CPU temperature limit",
+    "description": "Toggle a hardware CPU temperature cap (e.g. 75°C)",
+    "category": "System",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}

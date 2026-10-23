@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "thriller.netactivity",
+  "name": "Network activity",
+  "version": "1.0.0",
+  "author": "thriller",
+  "description": "Live download and upload rates in the bar",
+  "kinds": ["bar-widget"],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "Network activity",
+    "description": "Shows current download and upload rates",
+    "category": "System",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}

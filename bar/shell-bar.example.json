@@ -1,0 +1,30 @@
+{
+  "bar": {
+    "centerAnchor": "omarchy.workspaces",
+    "layout": {
+      "left": [
+        { "id": "omarchylight.menu" },
+        { "id": "omarchy.spacer", "size": 10 },
+        { "id": "macos.active-app" }
+      ],
+      "center": [
+        { "id": "omarchy.workspaces" }
+      ],
+      "right": [
+        { "id": "macos.tray" },
+        { "id": "omarchy.agents" },
+        { "id": "thriller.temps" },
+        { "id": "thriller.netactivity" },
+        { "id": "thriller.templimit" },
+        { "id": "omarchy.bluetooth" },
+        { "id": "thriller.network" },
+        { "id": "omarchy.audio" },
+        { "id": "omarchy.monitor" },
+        { "id": "omarchy.power", "showPercentage": false }
+      ]
+    },
+    "position": "top",
+    "transparent": true,
+    "id": "macos.bar"
+  }
+}

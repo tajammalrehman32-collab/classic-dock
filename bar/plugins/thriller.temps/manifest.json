@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "id": "thriller.temps",
+  "name": "CPU/GPU temperatures",
+  "version": "1.0.0",
+  "author": "thriller",
+  "description": "CPU and GPU temperatures in the bar",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "CPU/GPU temps",
+    "description": "Shows CPU and GPU temperatures",
+    "category": "System",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}

@@ -5,7 +5,8 @@ A macOS-style dock for Omarchy / Hyprland, built as a standalone
 hover magnification, frosted glass, reserved screen space, and a layout that
 keeps windows clear of the dock.
 
-This repo is the source of truth for `~/.config/quickshell/classic-dock`.
+This repo is the source of truth for `~/.config/quickshell/classic-dock`, with
+the matching Omarchy top bar stored under `bar/`.
 
 ## Requirements
 
@@ -86,3 +87,45 @@ from **Hyprland Settings → Dock**:
 The dock's main layer surface sits on the Wayland **Top** layer so fullscreen
 windows cover it; its menus/popups use **Overlay** so they float above
 everything.
+
+## Top bar (`macos.bar`)
+
+The macOS-style top bar is stored in `bar/`, together with the custom bar
+widgets its layout uses:
+
+```
+bar/                      →  ~/.config/omarchy/plugins/macos.bar/
+bar/plugins/<id>/         →  ~/.config/omarchy/plugins/<id>/
+bar/shell-bar.example.json   the "bar" block for ~/.config/omarchy/shell.json
+```
+
+Install the plugin directories:
+
+```bash
+mkdir -p ~/.config/omarchy/plugins
+cp -a bar/. ~/.config/omarchy/plugins/macos.bar/
+cp -a bar/plugins/* ~/.config/omarchy/plugins/
+```
+
+Then edit `~/.config/omarchy/shell.json`:
+
+1. Make sure the `plugins` array contains `{ "id": "macos.bar" }`.
+2. Replace (or merge) the `bar` block with the contents of
+   `bar/shell-bar.example.json`. It wires these widgets left to right:
+
+   `omarchylight.menu`, `omarchy.spacer`, `macos.active-app`,
+   `omarchy.workspaces`, `macos.tray`, `omarchy.agents`, `thriller.temps`,
+   `thriller.netactivity`, `thriller.templimit`, `omarchy.bluetooth`,
+   `thriller.network`, `omarchy.audio`, `omarchy.monitor`, `omarchy.power`.
+
+The `omarchy.*` widgets ship with Omarchy. The `macos.*`, `omarchylight.menu`
+and `thriller.*` widgets are the bundled copies under `bar/plugins/`.
+
+Apply with:
+
+```bash
+omarchy restart shell
+```
+
+Like the dock, the bar's main surface is on the Wayland **Top** layer, so
+fullscreen windows cover it. Its menu popups remain on **Overlay**.
