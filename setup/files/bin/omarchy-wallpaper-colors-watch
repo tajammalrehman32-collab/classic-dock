@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+set -euo pipefail
+state_dir="$HOME/.local/state/omarchy/current"
+
+apply_current_palette() {
+  local force=${1:-}
+  local result
+  result=$("$HOME/.local/bin/omarchy-wallpaper-colors-update")
+  if [[ "$result" == changed || "$force" == force ]]; then
+    omarchy theme refresh >/dev/null 2>&1
+  fi
+}
+
+# Apply the stored overlay once when the desktop starts, even when the palette
+# was generated in an earlier session.
+apply_current_palette force
+inotifywait -m -q -e create,delete,moved_to,attrib --format '%f' "$state_dir" | while IFS= read -r changed_file; do
+  [[ "$changed_file" == background ]] || continue
+  sleep 0.25
+  apply_current_palette
+done

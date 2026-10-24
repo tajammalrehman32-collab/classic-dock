@@ -1,0 +1,444 @@
+#!/usr/bin/python3
+# omarchy:summary=Print the OpenCode usage record as JSON
+# omarchy:args=[--force] [--limits-only] [--write]
+# omarchy:hidden=true
+"""Collect OpenCode usage into one display-ready JSON record.
+
+OpenCode publishes no quota API and its free tier sends no rate-limit
+headers a user can read, so the numbers here are local: token usage per
+model, prompt counts, and a daily prompt budget the user picks. The only
+authoritative signal is a rate-limit error in OpenCode's own log, which is
+surfaced as the live status instead of being guessed.
+
+Read-only against opencode.db: OpenCode may be writing it right now.
+"""
+
+import argparse
+import json
+import os
+import re
+import sqlite3
+import sys
+import tempfile
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+AGENT_ID = "opencode"
+AGENT_NAME = "OpenCode"
+
+DEFAULT_DAILY_PROMPT_LIMIT = 200
+# A rate-limit error older than this is history, not the current state.
+RATE_LIMIT_LOOKBACK_SECONDS = 6 * 60 * 60
+
+# The structured prefix matters: the log also echoes prompts and tool commands
+# verbatim, so matching the wording anywhere would match this collector's own
+# source code whenever it is printed in a session.
+ERROR_PATTERN = re.compile(
+  r"^timestamp=(\S+) level=ERROR [^\n]*?cause=\"[^\"]*"
+  r"(?:AI\.Error\.QuotaExceeded|QuotaExceeded|Rate limit exceeded|FreeUsageLimitError)",
+)
+
+
+def data_home():
+  return Path(os.environ.get("XDG_DATA_HOME") or (Path.home() / ".local" / "share"))
+
+
+def state_home():
+  return Path(os.environ.get("XDG_STATE_HOME") or (Path.home() / ".local" / "state"))
+
+
+def config_home():
+  return Path(os.environ.get("XDG_CONFIG_HOME") or (Path.home() / ".config"))
+
+
+def number(value):
+  try:
+    return int(value or 0)
+  except (TypeError, ValueError):
+    return 0
+
+
+def local_day(timestamp_ms):
+  value = number(timestamp_ms)
+  if value <= 0:
+    # A record without a usable timestamp is still activity, and dating it
+    # 1970 would invent a day that never happened.
+    return datetime.now().strftime("%Y-%m-%d")
+  try:
+    return datetime.fromtimestamp(value / 1000.0).strftime("%Y-%m-%d")
+  except (OSError, OverflowError, ValueError):
+    return datetime.now().strftime("%Y-%m-%d")
+
+
+def model_name(raw):
+  value = str(raw or "").rstrip("/")
+  return value.split("/")[-1] if value else "unknown"
+
+
+def next_midnight_iso():
+  now = datetime.now().astimezone()
+  tomorrow = (now + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+  return tomorrow.isoformat()
+
+
+def load_daily_prompt_limit():
+  """The budget is the user's, not OpenCode's: nothing upstream publishes one."""
+  value = os.environ.get("OPENCODE_DAILY_PROMPT_LIMIT")
+  if value:
+    try:
+      limit = int(value)
+      if limit > 0:
+        return limit
+    except ValueError:
+      pass
+  path = config_home() / "omarchy" / "opencode-usage.json"
+  try:
+    data = json.loads(path.read_text(encoding="utf-8"))
+    limit = int(data.get("dailyPromptLimit"))
+    if limit > 0:
+      return limit
+  except (OSError, ValueError, TypeError, AttributeError):
+    pass
+  return DEFAULT_DAILY_PROMPT_LIMIT
+
+
+def open_database():
+  db = data_home() / "opencode" / "opencode.db"
+  if not db.is_file():
+    return None
+  try:
+    conn = sqlite3.connect(db.resolve().as_uri() + "?mode=ro", uri=True, timeout=2)
+  except sqlite3.Error:
+    return None
+  conn.execute("PRAGMA query_only = ON")
+  return conn
+
+
+def table_exists(conn, name):
+  try:
+    return conn.execute(
+      "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)
+    ).fetchone() is not None
+  except sqlite3.Error:
+    return False
+
+
+def rows(conn, sql):
+  try:
+    return list(conn.execute(sql))
+  except sqlite3.Error:
+    return []
+
+
+def scan_new_schema(conn, stats):
+  """Current OpenCode schema: typed rows in session_message."""
+  assistant_sql = (
+    "SELECT session_id, time_created, data FROM session_message"
+    " WHERE type='assistant'"
+    " AND data LIKE '%\"providerID\"%:\"opencode\"%'"
+    " AND CASE WHEN json_valid(data) THEN json_extract(data,'$.model.providerID') END = 'opencode'"
+  )
+  for session_id, created, raw in rows(conn, assistant_sql):
+    try:
+      entry = json.loads(raw)
+      if not isinstance(entry, dict):
+        continue
+      model = entry.get("model") or {}
+      if str(model.get("providerID") or "") != "opencode":
+        continue
+      add_assistant(
+        stats,
+        created,
+        str(session_id),
+        model_name(model.get("id")),
+        entry.get("tokens") or {},
+      )
+    except (TypeError, ValueError):
+      continue
+
+  user_sql = "SELECT session_id, time_created FROM session_message WHERE type='user'"
+  for session_id, created in rows(conn, user_sql):
+    add_prompt(stats, created, str(session_id))
+
+
+def scan_legacy_schema(conn, stats):
+  """Older OpenCode schema: one message table, role inside the JSON."""
+  assistant_sql = (
+    "SELECT session_id, data FROM message"
+    " WHERE data LIKE '%\"role\"%:\"assistant\"%'"
+    " AND data LIKE '%\"providerID\"%:\"opencode\"%'"
+    " AND CASE WHEN json_valid(data) THEN json_extract(data,'$.role') END = 'assistant'"
+    " AND CASE WHEN json_valid(data) THEN json_extract(data,'$.providerID') END = 'opencode'"
+  )
+  for session_id, raw in rows(conn, assistant_sql):
+    try:
+      entry = json.loads(raw)
+      if not isinstance(entry, dict) or str(entry.get("providerID") or "") != "opencode":
+        continue
+      created = (entry.get("time") or {}).get("created")
+      add_assistant(
+        stats,
+        created,
+        str(session_id),
+        model_name(entry.get("modelID")),
+        entry.get("tokens") or {},
+      )
+    except (TypeError, ValueError):
+      continue
+
+  user_sql = (
+    "SELECT session_id, data FROM message"
+    " WHERE data LIKE '%\"role\"%:\"user\"%'"
+    " AND CASE WHEN json_valid(data) THEN json_extract(data,'$.role') END = 'user'"
+  )
+  for session_id, raw in rows(conn, user_sql):
+    try:
+      entry = json.loads(raw)
+      add_prompt(stats, (entry.get("time") or {}).get("created"), str(session_id))
+    except (TypeError, ValueError):
+      continue
+
+
+def add_assistant(stats, created_ms, session_id, model, tokens):
+  cache = tokens.get("cache") or {}
+  input_tokens = number(tokens.get("input"))
+  # OpenCode keeps thinking tokens out of output; both are generated.
+  output_tokens = number(tokens.get("output")) + number(tokens.get("reasoning"))
+  cache_read = number(cache.get("read"))
+  cache_write = number(cache.get("write"))
+  total = input_tokens + output_tokens + cache_read + cache_write
+  if total <= 0:
+    return
+
+  day = local_day(created_ms)
+  stats["total_requests"] += 1
+  stats["sessions"].add(session_id)
+  created = number(created_ms)
+  if created > stats["last_assistant_ms"]:
+    stats["last_assistant_ms"] = created
+  stats["active_dates"].add(day)
+  stats["day_tokens"][day] = stats["day_tokens"].get(day, 0) + total
+
+  bucket = stats["model_usage"].setdefault(model, {
+    "inputTokens": 0,
+    "outputTokens": 0,
+    "cacheReadInputTokens": 0,
+    "cacheCreationInputTokens": 0,
+  })
+  bucket["inputTokens"] += input_tokens
+  bucket["outputTokens"] += output_tokens
+  bucket["cacheReadInputTokens"] += cache_read
+  bucket["cacheCreationInputTokens"] += cache_write
+
+  if day == stats["today"]:
+    stats["today_requests"] += 1
+    stats["today_sessions"].add(session_id)
+    stats["today_total_tokens"] += total
+    stats["today_tokens_by_model"][model] = stats["today_tokens_by_model"].get(model, 0) + total
+
+
+def add_prompt(stats, created_ms, session_id):
+  day = local_day(created_ms)
+  stats["total_prompts"] += 1
+  stats["sessions"].add(session_id)
+  stats["active_dates"].add(day)
+  if day == stats["today"]:
+    stats["prompts_today"] += 1
+    stats["today_sessions"].add(session_id)
+
+
+def new_stats(now):
+  return {
+    "today": now.strftime("%Y-%m-%d"),
+    "prompts_today": 0,
+    "today_sessions": set(),
+    "today_total_tokens": 0,
+    "today_tokens_by_model": {},
+    "day_tokens": {},
+    "total_prompts": 0,
+    "sessions": set(),
+    "active_dates": set(),
+    "model_usage": {},
+    "total_requests": 0,
+    "today_requests": 0,
+    "last_assistant_ms": 0,
+  }
+
+
+def recent_days(stats, now):
+  days = []
+  for offset in range(6, -1, -1):
+    day = (now - timedelta(days=offset)).strftime("%Y-%m-%d")
+    days.append({"date": day, "messageCount": stats["day_tokens"].get(day, 0)})
+  return days
+
+
+def log_timestamp(text):
+  try:
+    if text.endswith("Z"):
+      parsed = datetime.fromisoformat(text[:-1] + "+00:00")
+    else:
+      parsed = datetime.fromisoformat(text)
+    if parsed.tzinfo is None:
+      parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed
+  except ValueError:
+    return None
+
+
+def last_rate_limit_error():
+  """The newest rate-limit error in OpenCode's log, with its timestamp.
+
+  Only level=ERROR lines count: the log also echoes prompts and shell
+  commands, so a bare text search would happily match this collector.
+  """
+  log = data_home() / "opencode" / "log" / "opencode.log"
+  try:
+    with log.open(encoding="utf-8", errors="replace") as handle:
+      lines = handle.readlines()
+  except OSError:
+    return None
+  newest = None
+  for line in lines:
+    match = ERROR_PATTERN.search(line)
+    if not match:
+      continue
+    parsed = log_timestamp(match.group(1))
+    if parsed is not None and (newest is None or parsed > newest):
+      newest = parsed
+  return newest
+
+
+def scan_sessions():
+  """Aggregate local usage. Returns (stats, ready, note)."""
+  now = datetime.now()
+  stats = new_stats(now)
+  conn = open_database()
+  if conn is None:
+    return stats, False, "OpenCode has not written its database yet"
+  try:
+    if table_exists(conn, "session_message"):
+      scan_new_schema(conn, stats)
+    elif table_exists(conn, "message"):
+      scan_legacy_schema(conn, stats)
+    else:
+      return stats, False, "OpenCode database has no message table"
+  except sqlite3.Error as exc:
+    return stats, False, f"OpenCode database unreadable ({exc})"
+  finally:
+    conn.close()
+  return stats, True, ""
+
+
+def build_record():
+  now = datetime.now()
+  stats, ready, note = scan_sessions()
+
+  limit = load_daily_prompt_limit()
+  prompts_today = stats["prompts_today"]
+  used = min(prompts_today / float(limit), 1.0)
+  left = max(limit - prompts_today, 0)
+
+  last_error = last_rate_limit_error()
+  limited = False
+  error_local = None
+  if last_error is not None:
+    error_local = last_error.astimezone()
+    # A rate limit stays current until a request succeeds after it; the
+    # lookback only stops an old, never-retried error from alarming forever.
+    succeeded_since = stats["last_assistant_ms"] > last_error.timestamp() * 1000
+    recent = (now.timestamp() - last_error.timestamp()) <= RATE_LIMIT_LOOKBACK_SECONDS
+    limited = not succeeded_since and recent
+
+  record = {
+    "schemaVersion": 1,
+    "id": AGENT_ID,
+    "name": AGENT_NAME,
+    "updatedAt": datetime.now(timezone.utc).isoformat(),
+    "ready": ready,
+    "hasLocalStats": ready,
+    "hasPromptStats": True,
+    "scope": "device",
+    "todayPrompts": prompts_today,
+    "todaySessions": len(stats["today_sessions"]),
+    "todayTotalTokens": stats["today_total_tokens"],
+    "todayTokensByModel": stats["today_tokens_by_model"],
+    "recentDays": recent_days(stats, now),
+    "totalPrompts": stats["total_prompts"],
+    "totalSessions": len(stats["sessions"]),
+    "activeDays": len(stats["active_dates"]),
+    "activeDates": sorted(stats["active_dates"]),
+    "modelUsage": stats["model_usage"],
+    # Extra, ignored by the panel but handy from the CLI.
+    "todayRequests": stats["today_requests"],
+    "totalRequests": stats["total_requests"],
+    "limits": [],
+    "tierLabel": "Free tier · estimated",
+    "usageStatusText": "",
+    "authHelpText": "",
+  }
+
+  if ready:
+    record["limits"].append({
+      "label": "Daily prompts",
+      "title": f"Daily prompts · {left} left",
+      "percent": used,
+      "resetsAt": next_midnight_iso(),
+    })
+
+  if not ready:
+    record["usageStatusText"] = "OpenCode usage unavailable"
+    record["authHelpText"] = note or "Run opencode once so it creates its database."
+  elif limited:
+    record["usageStatusText"] = "Rate limited by OpenCode"
+    record["authHelpText"] = (
+      "OpenCode rejected a request as rate-limited at "
+      + error_local.strftime("%Y-%m-%d %H:%M")
+      + ". The free-tier quota is undocumented, so the meter above is an "
+      "estimate from local usage."
+    )
+
+  return record
+
+
+def record_path():
+  return state_home() / "omarchy" / "agents" / "usage" / f"{AGENT_ID}.json"
+
+
+def write_record(record):
+  path = record_path()
+  path.parent.mkdir(parents=True, exist_ok=True)
+  handle_fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".", suffix=".tmp")
+  tmp = Path(tmp_name)
+  try:
+    with os.fdopen(handle_fd, "w", encoding="utf-8") as handle:
+      handle.write(json.dumps(record, separators=(",", ":")) + "\n")
+    tmp.chmod(0o644)
+    tmp.replace(path)
+  except BaseException:
+    tmp.unlink(missing_ok=True)
+    raise
+
+
+def main():
+  parser = argparse.ArgumentParser()
+  # Accepted for CLI compatibility with omarchy-agent-usage-update. There is
+  # no cache here: a scan of the current database is already cheap.
+  parser.add_argument("--force", action="store_true")
+  parser.add_argument("--limits-only", action="store_true")
+  # The systemd timer writes the record directly, since only collectors in
+  # $OMARCHY_PATH/bin are discovered by omarchy-agent-usage-update.
+  parser.add_argument("--write", action="store_true")
+  args = parser.parse_args()
+
+  record = build_record()
+  if args.write:
+    write_record(record)
+    return 0
+
+  print(json.dumps(record, separators=(",", ":")))
+  return 0
+
+
+if __name__ == "__main__":
+  sys.exit(main())

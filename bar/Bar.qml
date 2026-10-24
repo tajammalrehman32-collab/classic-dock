@@ -1493,7 +1493,7 @@ Item {
     WlrLayershell.namespace: "omarchy-bar"
     WlrLayershell.layer: WlrLayer.Top
 
-    Rectangle { x: 0; y: barWindow.edgeOffset; width: barWindow.width; height: root.barSize; color: root.background }
+    Rectangle { x: 0; y: barWindow.edgeOffset; width: barWindow.width; height: root.barSize; color: root.transparent ? "transparent" : Qt.rgba(root.background.r, root.background.g, root.background.b, 64 / 255) }
     Loader {
       x: 0; y: barWindow.edgeOffset; width: parent.width; height: parent.height
       sourceComponent: root.vertical ? verticalBar : horizontalBar

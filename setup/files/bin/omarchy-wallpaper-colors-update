@@ -1,0 +1,105 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+state_dir="$HOME/.local/state/omarchy/current"
+background="$state_dir/background"
+theme_name_file="$state_dir/theme.name"
+[[ -e "$background" && -f "$theme_name_file" ]] || exit 0
+
+image=$(readlink -f "$background")
+theme=$(<"$theme_name_file")
+[[ "$theme" =~ ^[a-z0-9-]+$ && -f "$image" ]] || exit 0
+
+if python3 - "$image" "$theme" <<'PY'
+import colorsys
+import pathlib
+import sys
+from PIL import Image
+
+image_path, theme = sys.argv[1:]
+image = Image.open(image_path).convert("RGB")
+image.thumbnail((160, 160))
+quantized = image.quantize(colors=12, method=Image.Quantize.MEDIANCUT)
+palette = quantized.getpalette()
+counts = quantized.getcolors(160 * 160) or []
+
+candidates = []
+for count, index in counts:
+    r, g, b = palette[index * 3:index * 3 + 3]
+    h, s, v = colorsys.rgb_to_hsv(r / 255, g / 255, b / 255)
+    candidates.append((count, h, s, v))
+
+# Favor colors that occur often and have enough saturation to carry an accent.
+count, hue, saturation, _ = max(candidates, key=lambda item: item[0] * (0.45 + item[2]))
+saturation = max(0.48, min(0.78, saturation))
+light = image.convert("L").resize((64, 64)).getdata()
+mean_brightness = sum(light) / (len(light) * 255)
+mode = "light" if mean_brightness > 0.56 else "dark"
+
+
+def color(h, s, v):
+    rgb = colorsys.hsv_to_rgb(h % 1.0, max(0, min(1, s)), max(0, min(1, v)))
+    return "#" + "".join(f"{round(channel * 255):02x}" for channel in rgb)
+
+if mode == "dark":
+    background = color(hue, 0.16, 0.105)
+    dark_background = color(hue, 0.16, 0.145)
+    darker_background = color(hue, 0.16, 0.075)
+    lighter_background = color(hue, 0.14, 0.19)
+    foreground, dark_foreground, light_foreground = "#e8e6e3", "#a5a3a0", "#f4f1ed"
+    accent = color(hue, saturation, 0.82)
+    muted = color(hue, 0.24, 0.67)
+    selection = color(hue, 0.24, 0.34)
+    semantic_value = 0.82
+else:
+    background = color(hue, 0.10, 0.97)
+    dark_background = color(hue, 0.10, 0.91)
+    darker_background = color(hue, 0.10, 0.85)
+    lighter_background = color(hue, 0.08, 0.94)
+    foreground, dark_foreground, light_foreground = "#24232a", "#77747d", "#393740"
+    accent = color(hue, saturation, 0.66)
+    muted = color(hue, 0.20, 0.52)
+    selection = color(hue, 0.18, 0.83)
+    semantic_value = 0.68
+
+semantic = {
+    "red": 0 / 360,
+    "orange": 28 / 360,
+    "yellow": 52 / 360,
+    "green": 135 / 360,
+    "cyan": 185 / 360,
+    "blue": 220 / 360,
+    "magenta": 305 / 360,
+}
+colors = {
+    "mode": mode,
+    "accent": accent,
+    "selection": selection,
+    "muted": muted,
+    "background": background,
+    "dark_background": dark_background,
+    "darker_background": darker_background,
+    "lighter_background": lighter_background,
+    "foreground": foreground,
+    "dark_foreground": dark_foreground,
+    "light_foreground": light_foreground,
+    "bright_foreground": foreground,
+}
+for name, semantic_hue in semantic.items():
+    colors[name] = color(semantic_hue, 0.72, semantic_value)
+colors["brown"] = color(25 / 360, 0.62, semantic_value * 0.58)
+for name in ("red", "yellow", "green", "cyan", "blue", "magenta"):
+    colors["bright_" + name] = color(semantic[name], 0.82, min(0.98, semantic_value + 0.12))
+
+out = pathlib.Path.home() / ".config/omarchy/themes" / theme / "colors.toml"
+out.parent.mkdir(parents=True, exist_ok=True)
+lines = [f'mode = "{colors.pop("mode")}"', ""]
+lines.extend(f'{key} = "{value}"' for key, value in colors.items())
+content = "\n".join(lines) + "\n"
+if not out.exists() or out.read_text() != content:
+    out.write_text(content)
+    print("changed")
+PY
+then
+  :
+fi

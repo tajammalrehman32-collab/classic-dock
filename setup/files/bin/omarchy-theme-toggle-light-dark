@@ -1,0 +1,25 @@
+#!/bin/bash
+# Toggle between the current dark theme and a light theme.
+# The last non-light theme in use is remembered so the pair stays stable.
+
+set -euo pipefail
+
+LIGHT_THEME="Catppuccin Latte"
+FALLBACK_DARK_THEME="Matte Black"
+STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy"
+STATE_FILE="$STATE_DIR/theme-before-light"
+
+current="$(omarchy theme current)"
+
+if [[ "$current" == "$LIGHT_THEME" ]]; then
+  target="$FALLBACK_DARK_THEME"
+  if [[ -r $STATE_FILE ]]; then
+    saved="$(<"$STATE_FILE")"
+    [[ -n $saved ]] && target="$saved"
+  fi
+  omarchy theme set "$target"
+else
+  mkdir -p "$STATE_DIR"
+  printf '%s\n' "$current" > "$STATE_FILE"
+  omarchy theme set "$LIGHT_THEME"
+fi

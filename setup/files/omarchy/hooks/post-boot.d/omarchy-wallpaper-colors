@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+set -euo pipefail
+if pgrep -u "$UID" -f 'inotifywait -m -q -e create,delete,moved_to,attrib' >/dev/null; then
+  exit 0
+fi
+nohup "$HOME/.local/bin/omarchy-wallpaper-colors-watch" >/dev/null 2>&1 </dev/null &

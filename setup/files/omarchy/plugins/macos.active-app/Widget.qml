@@ -7,8 +7,10 @@ BarWidget {
  moduleName: "macos.active-app"
  readonly property var active: ToplevelManager.activeToplevel
  readonly property var entry: active ? DesktopEntries.applications.values.find(e => (e.startupClass && e.startupClass.toLowerCase() === active.appId.toLowerCase()) || e.id.toLowerCase() === active.appId.toLowerCase()) : null
- readonly property string appName: entry ? entry.name : (active ? active.appId : "Masaüstü")
- implicitWidth: Math.min(190, label.implicitWidth) + 16
+ readonly property string appName: entry ? entry.name : (active ? active.appId : "")
+ // Empty workspace: show nothing at all instead of a "Desktop" placeholder.
+ visible: appName !== ""
+ implicitWidth: visible ? Math.min(190, label.implicitWidth) + 16 : 0
  implicitHeight: barSize
  Text { id:label; x:8; width:Math.min(190,implicitWidth); anchors.verticalCenter:parent.verticalCenter; text:root.appName; elide:Text.ElideRight; color:root.bar ? root.bar.barForeground : "white"; font.family:"Inter"; font.pixelSize:13; font.weight:Font.DemiBold }
  MouseArea { anchors.fill:parent; hoverEnabled:true; onClicked:if(root.active)root.active.activate(); onEntered:if(root.bar)root.bar.showTooltip(root,root.active ? root.active.title : root.appName); onExited:if(root.bar)root.bar.hideTooltip(root) }

@@ -1,0 +1,95 @@
+{
+  "bar": {
+    "centerAnchor": "omarchy.clock",
+    "id": "macos.bar",
+    "layout": {
+      "center": [
+        {
+          "format": "dddd dd  h:mm ap",
+          "id": "omarchy.clock"
+        }
+      ],
+      "left": [
+        {
+          "id": "omarchylight.menu"
+        },
+        {
+          "id": "omarchy.spacer",
+          "size": 10
+        },
+        {
+          "id": "macos.active-app"
+        },
+        {
+          "id": "omarchy.workspaces"
+        },
+        {
+          "id": "thriller.running-apps"
+        }
+      ],
+      "right": [
+        {
+          "id": "macos.tray"
+        },
+        {
+          "id": "omarchy.agents"
+        },
+        {
+          "id": "thriller.temps"
+        },
+        {
+          "id": "thriller.netactivity"
+        },
+        {
+          "id": "thriller.templimit"
+        },
+        {
+          "id": "omarchy.bluetooth"
+        },
+        {
+          "id": "thriller.network"
+        },
+        {
+          "id": "omarchy.audio"
+        },
+        {
+          "id": "omarchy.monitor"
+        },
+        {
+          "id": "omarchy.power",
+          "showPercentage": false
+        }
+      ]
+    },
+    "position": "top",
+    "transparent": false
+  },
+  "cloneSourceRestores": [
+    "thriller.wifiqr",
+    "thriller.lock"
+  ],
+  "disabledPlugins": [
+    "omarchy.menu",
+    "omarchy.wifiqr",
+    "omarchy.lock"
+  ],
+  "idle": {
+    "lock": 300,
+    "screensaver": 150
+  },
+  "plugins": [
+    {
+      "id": "macos.bar"
+    },
+    {
+      "id": "omarchylight.menu"
+    },
+    {
+      "id": "thriller.wifiqr"
+    },
+    {
+      "id": "thriller.lock"
+    }
+  ],
+  "version": 1
+}

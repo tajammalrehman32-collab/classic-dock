@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "id": "thriller.running-apps",
+  "name": "Running applications",
+  "version": "1.0.0",
+  "author": "thriller",
+  "kinds": ["bar-widget"],
+  "entryPoints": { "barWidget": "RunningApps.qml" },
+  "barWidget": {
+    "displayName": "Running applications",
+    "defaultSection": "left",
+    "allowMultiple": false
+  }
+}

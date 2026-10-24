@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 """Fit installed artwork to a consistent dock silhouette; never redraw logos."""
-from collections import Counter
 from hashlib import sha256
 from pathlib import Path
 from urllib.parse import unquote, urlparse
@@ -12,39 +11,27 @@ import sys
 import tempfile
 
 SIZE = 512
-VERSION = 5
+VERSION = 8
 CACHE = Path.home() / '.cache/classic-dock/icons'
+# Neutral macOS-like plates follow dark/light mode, but never sample wallpaper colors.
 THEME_COLORS = Path.home() / '.local/state/omarchy/current/theme/colors.toml'
-# Presentation preferences only: source artwork still comes from DesktopEntries.
-# "plate" means: use the plate colour that matches the current theme.
-STYLES = {
-    'google-chrome': ('plate', .86),
-    'discord': ('#5662f6', .73),
-    'spotify': ('#151515', .86),
-    'com.microsoft.VSCode': ('plate', .82),
-    'localsend': ('#183b3c', .84),
-}
+DEFAULT_SCALE = .78
 
 
-def theme_style():
-    """Current Omarchy theme mode and the plate colour that matches it."""
-    values = {}
+def theme_mode():
+    """Read only the theme's dark/light mode, not its wallpaper-derived colors."""
     try:
         for line in THEME_COLORS.read_text(encoding='utf-8').splitlines():
-            match = re.match(r'^\s*([A-Za-z0-9_]+)\s*=\s*"([^"]*)"', line)
+            match = re.match(r'^\s*mode\s*=\s*"(dark|light)"\s*$', line)
             if match:
-                values[match.group(1)] = match.group(2)
+                return match.group(1)
     except OSError:
         pass
-    mode = values.get('mode', 'dark')
-    if mode == 'light':
-        plate = values.get('background') or '#f4f4f5'
-    else:
-        plate = values.get('lighter_background') or values.get('background') or '#2a2a2e'
-    return mode, plate
+    return 'dark'
 
 
-MODE, THEME_PLATE = theme_style()
+MODE = theme_mode()
+DEFAULT_BACKGROUND = '#2a2a2e' if MODE == 'dark' else '#f5f5f7'
 
 
 def magick(*args):
@@ -57,9 +44,7 @@ def prepare(app):
         return None
     source = Path(unquote(url.path))
     stat = source.stat()
-    background, scale = STYLES.get(app['id'], ('plate', .78))
-    if background == 'plate':
-        background = THEME_PLATE
+    background, scale = DEFAULT_BACKGROUND, DEFAULT_SCALE
     key = sha256(json.dumps([str(source), stat.st_mtime_ns, stat.st_size,
                              VERSION, MODE, background, scale]).encode()).hexdigest()[:24]
     dest = CACHE / (key + '.png')
@@ -89,16 +74,10 @@ def prepare(app):
     w, h = x1-x0+1, y1-y0+1
     coverage = len(occupied)/(w*h)
     plated = coverage >= .87 and .88 <= w/h <= 1.14
-    if background == 'edge':
-        # Extend the actual icon's rim colour, avoiding a second visible circle.
-        edge = [tuple(raw[(y*128+x)*4:(y*128+x)*4+3]) for x, y in occupied
-                if y < y0+h*.22 and raw[(y*128+x)*4+3] > 240]
-        rgb = Counter(edge).most_common(1)[0][0] if edge else (88, 101, 242)
-        background = '#%02x%02x%02x' % rgb
-    if not plated and app['id'] not in STYLES:
-        # On a light theme plate, a light monochrome mark needs a dark plate.
+    if not plated:
+        # A mostly white monochrome mark needs a dark neutral plate for contrast.
         colors = [raw[i:i+3] for i in range(0, len(raw), 4) if raw[i+3] > 200]
-        if MODE == 'light' and colors and sum(min(c) > 200 for c in colors)/len(colors) > .65:
+        if colors and sum(min(c) > 200 for c in colors)/len(colors) > .65:
             background = '#303238'
 
     CACHE.mkdir(parents=True, exist_ok=True)
